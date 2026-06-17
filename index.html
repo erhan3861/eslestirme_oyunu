@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Eş Anlamlı Kelimeler — Eşleştirme</title>
+<style>
+  :root{
+    --bg:#faf3e0; --tile:#ffffff; --ink:#3a3027; --muted:#9a8f7d;
+    --blue:#3d9be0; --orange:#f0a23d; --good:#3bb273; --bad:#e0503d;
+    --line:rgba(0,0,0,.08);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    font-family:'Segoe UI',Arial,sans-serif; color:var(--ink);
+    background:linear-gradient(160deg,#fdf7e8,#f4ead0);
+    overflow:hidden; -webkit-tap-highlight-color:transparent; user-select:none;
+  }
+  header{
+    display:flex; align-items:center; gap:14px; padding:12px 18px;
+    border-bottom:1px solid var(--line);
+  }
+  header h1{font-size:18px; font-weight:700; letter-spacing:.3px; flex:1}
+  .stat{
+    background:var(--tile); border:1px solid var(--line); border-radius:12px;
+    padding:7px 14px; font-weight:700; font-size:14px; box-shadow:0 2px 6px rgba(0,0,0,.05);
+  }
+  .stat span{color:var(--muted); font-weight:600; margin-right:4px}
+
+  #board{position:relative; width:100%; height:calc(100% - 58px)}
+
+  .tile{
+    position:absolute; display:flex; align-items:center; gap:10px;
+    background:var(--tile); border-radius:30px; padding:14px 22px;
+    box-shadow:0 4px 14px rgba(0,0,0,.12); cursor:grab;
+    font-size:clamp(14px,2vw,18px); font-weight:600; white-space:nowrap;
+    transition:box-shadow .15s, transform .15s, opacity .35s;
+    touch-action:none;
+  }
+  .tile .dot{width:13px; height:13px; border-radius:50%; flex:none}
+  .tile.blue .dot{background:var(--blue)}
+  .tile.orange .dot{background:var(--orange)}
+  .tile.dragging{cursor:grabbing; box-shadow:0 10px 28px rgba(0,0,0,.25); z-index:50; transform:scale(1.04)}
+  .tile.target{outline:3px solid var(--blue); outline-offset:2px}
+  .tile.wrong{animation:shake .4s; outline:3px solid var(--bad); outline-offset:2px}
+  .tile.matched{
+    outline:3px solid var(--good); outline-offset:2px;
+    opacity:0; transform:scale(.6); pointer-events:none;
+  }
+  @keyframes shake{
+    0%,100%{transform:translateX(0)} 20%{transform:translateX(-7px)}
+    40%{transform:translateX(7px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(5px)}
+  }
+
+  #win{
+    position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(40,30,15,.55); backdrop-filter:blur(4px); z-index:100;
+  }
+  #win.show{display:flex}
+  .card{
+    background:var(--tile); border-radius:24px; padding:40px; text-align:center;
+    box-shadow:0 24px 60px rgba(0,0,0,.3); width:min(420px,90vw);
+  }
+  .card .emoji{font-size:56px}
+  .card h2{font-size:28px; margin:10px 0 6px}
+  .card p{color:var(--muted); margin-bottom:22px}
+  .card b{color:var(--ink)}
+  .btn{
+    border:0; border-radius:14px; padding:14px 34px; font-size:16px; font-weight:700;
+    cursor:pointer; color:#fff; background:linear-gradient(120deg,#3d9be0,#5fb3ef);
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Eş Anlamlı Kelimeler</h1>
+  <div class="stat"><span>Süre</span><b id="time">0:00</b></div>
+  <div class="stat"><span>Hamle</span><b id="moves">0</b></div>
+  <div class="stat"><span>Kalan</span><b id="left">0</b></div>
+</header>
+
+<div id="board"></div>
+
+<div id="win">
+  <div class="card">
+    <div class="emoji">🎉</div>
+    <h2>Tebrikler!</h2>
+    <p>Tüm çiftleri eşleştirdin.<br><span>Süre:</span> <b id="w-time"></b> &nbsp; <span>Hamle:</span> <b id="w-moves"></b></p>
+    <button class="btn" onclick="location.reload()">Yeniden Oyna</button>
+  </div>
+</div>
+
+<!-- ====== SORU BANKASI: sadece bu kısmı değiştir ====== -->
+<script id="pairs" type="application/json">
+{
+  "baslik": "Eş Anlamlı Kelimeler",
+  "ciftler": [
+    ["doktor", "hekim"],
+    ["öğretmen", "muallim"],
+    ["öğrenci", "talebe"],
+    ["ev", "konut"],
+    ["yanıt", "cevap"],
+    ["akıl", "us"],
+    ["ulus", "millet"],
+    ["doğa", "tabiat"],
+    ["öykü", "hikaye"],
+    ["misafir", "konuk"],
+    ["özlem", "hasret"],
+    ["soru", "sual"],
+    ["rüya", "düş"],
+    ["yurt", "vatan"],
+    ["kara", "siyah"],
+    ["güz", "sonbahar"]
+  ]
+}
+</script>
+<!-- ==================================================== -->
+
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById("pairs").textContent);
+  document.querySelector("header h1").textContent = data.baslik || "Eşleştirme";
+
+  const board = document.getElementById("board");
+  const elTime = document.getElementById("time");
+  const elMoves = document.getElementById("moves");
+  const elLeft = document.getElementById("left");
+
+  // Her kelime bir tile; eş kelimeler aynı "pair" id'sini paylaşır
+  let tiles = [];
+  data.ciftler.forEach((c, i) => {
+    tiles.push({ kelime: c[0], pair: i });
+    tiles.push({ kelime: c[1], pair: i });
+  });
+  shuffle(tiles);
+
+  let moves = 0, matched = 0;
+  const total = data.ciftler.length;
+  elLeft.textContent = total;
+
+  // --- yerleşim: çakışmayı azaltan basit ızgara + jitter ---
+  const W = board.clientWidth, H = board.clientHeight;
+  const cols = Math.ceil(Math.sqrt(tiles.length * (W / H)));
+  const rows = Math.ceil(tiles.length / cols);
+  const cw = W / cols, ch = H / rows;
+
+  tiles.forEach((t, i) => {
+    const el = document.createElement("div");
+    el.className = "tile " + (i % 2 ? "orange" : "blue");
+    el.innerHTML = `<span class="dot"></span><span class="lbl">${t.kelime}</span>`;
+    el.dataset.pair = t.pair;
+    const col = i % cols, row = Math.floor(i / cols);
+    const jx = (Math.random() - .5) * cw * .3;
+    const jy = (Math.random() - .5) * ch * .3;
+    el.style.left = Math.max(4, Math.min(W - 150, col * cw + cw * .1 + jx)) + "px";
+    el.style.top  = Math.max(4, Math.min(H - 54,  row * ch + ch * .2 + jy)) + "px";
+    board.appendChild(el);
+    t.el = el;
+    makeDraggable(el, t);
+  });
+
+  // --- sürükle-bırak (pointer events: fare + dokunma) ---
+  function makeDraggable(el, tile) {
+    let sx, sy, ox, oy, dragging = false, target = null;
+
+    el.addEventListener("pointerdown", (e) => {
+      if (el.classList.contains("matched")) return;
+      dragging = true;
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("dragging");
+      sx = e.clientX; sy = e.clientY;
+      ox = parseFloat(el.style.left); oy = parseFloat(el.style.top);
+    });
+
+    el.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const nx = ox + (e.clientX - sx);
+      const ny = oy + (e.clientY - sy);
+      el.style.left = nx + "px";
+      el.style.top = ny + "px";
+
+      // altındaki tile'ı hedef olarak işaretle
+      const hit = tileUnder(el, tile);
+      if (target && target !== hit) target.el.classList.remove("target");
+      target = hit;
+      if (target) target.el.classList.add("target");
+    });
+
+    el.addEventListener("pointerup", () => {
+      if (!dragging) return;
+      dragging = false;
+      el.classList.remove("dragging");
+      if (target) {
+        target.el.classList.remove("target");
+        moves++; elMoves.textContent = moves;
+        if (target.pair === tile.pair) {
+          mark(tile); mark(target);
+          matched++; elLeft.textContent = total - matched;
+          if (matched === total) win();
+        } else {
+          wrong(el); wrong(target.el);
+        }
+        target = null;
+      }
+    });
+  }
+
+  function tileUnder(dragEl, dragTile) {
+    const r = dragEl.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    for (const t of tiles) {
+      if (t.el === dragEl || t.el.classList.contains("matched")) continue;
+      const tr = t.el.getBoundingClientRect();
+      if (cx >= tr.left && cx <= tr.right && cy >= tr.top && cy <= tr.bottom) return t;
+    }
+    return null;
+  }
+
+  function mark(t) { t.el.classList.add("matched"); }
+  function wrong(el) {
+    el.classList.add("wrong");
+    setTimeout(() => el.classList.remove("wrong"), 400);
+  }
+
+  // --- süre ---
+  let sec = 0;
+  const timer = setInterval(() => {
+    sec++;
+    const m = Math.floor(sec / 60), s = sec % 60;
+    elTime.textContent = m + ":" + (s < 10 ? "0" + s : s);
+  }, 1000);
+
+  function win() {
+    clearInterval(timer);
+    document.getElementById("w-time").textContent = elTime.textContent;
+    document.getElementById("w-moves").textContent = moves;
+    document.getElementById("win").classList.add("show");
+  }
+
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+  }
+})();
+</script>
+</body>
+</html>
